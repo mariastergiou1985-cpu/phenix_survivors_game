@@ -212,6 +212,7 @@ export class Player {
     if (this._rushVulnMult) amount *= this._rushVulnMult;   // Glass Vow: +25% damage taken during Boss Rush
     if ((this._vowInvulnT || 0) > 0) return;       // Φ11 Phoenix Vow immunity window
     let mult = this.shieldTimer > 0 ? 0.4 : 1;
+    mult *= this._fateDamageTakenMult || 1;
     if ((this._tankTimer || 0) > 0) mult *= 0.5;   // Oni Protocol 0: 50% damage reduction
     if ((this._armorT || 0) > 0 || (this._msArmorT || 0) > 0) mult *= 0.85;   // armor pickup OR Momentum Shield (+15% DR, never stacks)
     if ((this._nexusDomeT || 0) > 0) mult *= 0.85; // Φ14: Chaos DEFENCE nexus dome (+15% DR)
@@ -307,7 +308,7 @@ export class Player {
     }
   }
 
-  get speed()             { return this.baseSpeed * (1 + this.speedBonus) * (this._chillT > 0 ? 0.75 : 1) * ((this._adrenalT || 0) > 0 ? 1.15 : 1); }
+  get speed()             { return this.baseSpeed * (1 + this.speedBonus) * (this._fateSpeedMult || 1) * (this._chillT > 0 ? 0.75 : 1) * ((this._adrenalT || 0) > 0 ? 1.15 : 1); }
   get overloadDampening() { return this.upgrades['Firewall Protection'] * 0.02; }
 
   // Smooth quadratic curve (XP to go from `level` → `level+1`). Gentle early so the
@@ -544,7 +545,7 @@ export class Player {
 
   shoot(mousePos) {
     const _ovl = (this._stOverloadT || 0) > 0 ? 1 + 0.08 * (this._stOverloadLvl || 0) : 1;   // Φ11 Overload Window
-    this.shootCooldown = 0.18 / ((1 + this.fireRateBonus) * (this._vesselFireRateMult || 1) * (this._chaosHasteMult || 1) * _ovl);
+    this.shootCooldown = 0.18 / ((1 + this.fireRateBonus) * (this._vesselFireRateMult || 1) * (this._chaosHasteMult || 1) * (this._fateFireRateMult || 1) * _ovl);
     const dir    = safeNormalize(new Vec2(mousePos.x - this.pos.x, mousePos.y - this.pos.y));
     const base   = 1 + this.upgrades['Pulse Damage'];
     let damage   = base;

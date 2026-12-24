@@ -141,7 +141,7 @@ export class XpShardSystem {
     if (!p) return;
     // WALKABLE floor ΟΛΩΝ των modes (2026-07-19): shards ποτέ σε παράθυρα/κτίρια/void
     const db = game.getWalkableBounds ? game.getWalkableBounds() : null;
-    const pr = (p.pickupRadius || 90) * (game._mutationEffects?.pickupRadiusMult || 1);
+    const pr = (p.pickupRadius || 90) * (game._mutationEffects?.pickupRadiusMult || 1) * (p._fateMagnetMult || 1);
     const pr2 = pr * pr;
     const px = p.pos.x, py = p.pos.y;
 

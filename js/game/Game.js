@@ -6,18 +6,20 @@ import {
   CORE_COLORS, VIEW_SCALE, VIEW_W, VIEW_H, ENDLESS_VIEW_SCALE, DEBUG_WORLD_BOUNDS,
 } from '../constants.js';
 import { clamp, distance, safeNormalize, randomChoice, randomRange, wrapText } from '../utils.js';
+import { EdenFateEngine } from './EdenFateEngine.js?v=20261224010000';
+import { assignEnemyMutation, mutationContact, drawThreatBadge } from './EnemyEvolutionSystem.js?v=20261224010000';
 
 import { FloatingText }   from '../entities/FloatingText.js?v=20260703990000';
 import { DataCore, rollCoreType } from '../entities/DataCore.js?v=20260705040000';
 import { PowerMatrix }    from '../entities/PowerMatrix.js?v=20260712090000';
-import { Player }         from '../entities/Player.js?v=20260902100000';
-import { XpShardSystem }  from '../entities/XpShards.js?v=20260724000000';   // Phase 1: physical Data-XP
+import { Player }         from '../entities/Player.js?v=20261224010000';
+import { XpShardSystem }  from '../entities/XpShards.js?v=20261224010000';   // Phase 1: physical Data-XP
 import { Projectile, HomingDisc } from '../entities/Projectile.js?v=20260706270000';
-import { Enemy, preloadAllWeaponSprites, selectHpBarEnemies } from '../entities/Enemy.js?v=20260902090000';
+import { Enemy, preloadAllWeaponSprites, selectHpBarEnemies } from '../entities/Enemy.js?v=20261224010000';
 import { SupportDrone }   from '../entities/SupportDrone.js?v=20260711750000';
 
 import { ParticleSystem, ScreenShake, drawVignette, drawDamagePulse, EMPRing, drawGlow, ChaosAmbientSystem, drawCRTVignette, drawChromaticAberration, drawBloom } from './Effects.js?v=20260713600000';
-import { SystemEventManager } from './Events.js?v=20260908320000';
+import { SystemEventManager } from './Events.js?v=20261224010000';
 import { UpgradeUI }      from './UpgradeUI.js?v=20260908350000';
 import { weightedSample } from './Upgrades.js?v=20260908260000';
 import { BuildEngineRuntime, WEAPON_DEFS as BE_WEAPON_DEFS, EVOLUTION_RECIPES as BE_EVOLUTION_RECIPES, PASSIVE_DEFS as BE_PASSIVE_DEFS } from './BuildEngine.js?v=20260908350000';   // BUILD ENGINE — always on (full migration 2026-07-18)
@@ -2080,6 +2082,8 @@ export class Game {
     const _outfit     = this.meta.getSelectedOutfit(_char);
     const _outfitPath = _outfit === 'default' ? null : this.meta.getOutfitAsset(_char, _outfit);
     this.player       = new Player(_char, _outfitPath);
+    this.fateEngine = this.fateEngine || new EdenFateEngine();
+    this.fateEngine.reset(this.player);
     this._initializeRunStats();           // consolidated stat stacking (grid + vessel + pets + echoes)
     // ── NexusManager: manages all Nexus stations, per-biome health, rewards ──
     if (!this.nexusManager) {
@@ -10048,6 +10052,7 @@ export class Game {
     // enemy's world position. _applyStageRule is a no-op while streaming is on, so exactly one of
     // the two paths ever runs for any given enemy — no double scaling.
     this._applyStageRule(e);
+    assignEnemyMutation(e, this);
     this.enemies.push(e);
     if (e.isBoss()) {
       // Act 1: warn per boss spawn (unchanged). Endless: collapse to one warning per loop window.
@@ -12476,6 +12481,7 @@ export class Game {
 
     // If an upgrade OR forced-mutation card is active, freeze everything but allow UI interaction
     if (this.upgradeUI || this.mutationUI) return;
+    if (this.fateEngine?.overlayOpen) { this.fateEngine.updateOverlay(dt, this); return; }
 
     // Check for pending level-up. Card PACING: cards no longer appear on EVERY level. Early levels
     // (≤6) still offer one per level for a quick build start; from level 7 on, offers space out to
@@ -12514,6 +12520,8 @@ export class Game {
       }
     }
 
+    if (this.fateEngine?.tryOpen(this)) return;
+    this.fateEngine?.tickBuff(dt, this);
     this.timeAlive += dt;
     this.score += dt;
     this._updateCampaignProgress();   // STAGE CAMPAIGN: survive 5:00 → clear stage → unlock next
@@ -13565,6 +13573,8 @@ export class Game {
   }
 
   _grantVaultReward(pos) {
+    // Earn a run-only Fate Core without changing the existing vault reward.
+    this.fateEngine?.queueCore(this);
     // OVERCHARGE CACHE — +1 level to the LOWEST-level (non-consumed, <5) weapon.
     let bestId = null, bestLvl = Infinity;
     for (const [wid, lvl] of this._weaponLevels) {
@@ -25689,7 +25699,8 @@ export class Game {
       // THIS call site matched first, so the test read the call instead of the definition and its
       // three safety assertions (chaos grace, 30-HP ceiling, glitch dodge) went red on a change
       // that never touched any of them. Keeping the literal out of the call keeps that guard real.
-      const _cHit = this._applyPulseDamage(dmg, CONTACT_SRC);   // Chaos grace / 30-HP ceiling / Glitch dodge
+      const _cHit = this._applyPulseDamage(dmg, CONTACT_SRC);
+      if (_cHit) mutationContact(strongest, this.player);   // Chaos grace / 30-HP ceiling / Glitch dodge
 
       // Contact ταυτότητες (μεταφέρθηκαν αυτούσιες — δένουν στον enemy του παλμού)
       if (_cHit && strongest.enemyType === 'Cryo Claw') {
@@ -26704,6 +26715,10 @@ export class Game {
     ctx.fillRect(0, 0, WIDTH, 2);  ctx.fillRect(0, HEIGHT - 2, WIDTH, 2);
     ctx.restore();
     this._drawActiveRelicHUD(ctx);
+    if (!this.gameOver && !this.victory) {
+      this.fateEngine?.drawStatus(ctx);
+      drawThreatBadge(ctx, this);
+    }
     this._drawNpcWalkerHUD(ctx);   // KIROSHI WALKER status panel
     this._drawNullBreachArena(ctx);            // Null Breach Arena overlay + timer
     this._drawEdenGameplayTransmission(ctx);   // Eden Core in-run popup (upper-right)
@@ -26863,6 +26878,7 @@ export class Game {
     }
 
     // Screen transition fade overlay — always on top of everything
+    this.fateEngine?.drawOverlay(ctx, WIDTH, HEIGHT);
     this._drawFade(ctx);
   }
 
@@ -27253,13 +27269,13 @@ export class Game {
   _initMenuOverlay() {
     if (this._menuOverlayEl) return;   // idempotent
 
-    // ── Google Fonts (Press Start 2P · Orbitron · Share Tech Mono) ──────────
+    // ── Local fonts, SIL OFL 1.1 (Press Start 2P · Orbitron · Share Tech Mono) ──
     if (!document.getElementById('cgm-fonts')) {
-      const _lnk = (rel, href, xo) => { const l = document.createElement('link'); l.rel = rel; l.href = href; if (xo) l.crossOrigin = ''; document.head.appendChild(l); return l; };
-      _lnk('preconnect', 'https://fonts.googleapis.com');
-      _lnk('preconnect', 'https://fonts.gstatic.com', true);
-      const lf = _lnk('stylesheet', 'https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Orbitron:wght@500;600;700;800;900&family=Share+Tech+Mono&display=swap');
-      lf.id = 'cgm-fonts';
+      const l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = 'assets/fonts/fonts.css?v=20261224020000';
+      l.id = 'cgm-fonts';
+      document.head.appendChild(l);
     }
 
     // ── Scoped CSS ───────────────────────────────────────────────────────────
@@ -36481,6 +36497,7 @@ _drawLoreArchive(ctx) {
 
   // ── Relic helper: Eden Core Fragment — boss kill bonus XP + EventBus emit ──
   _onBossKilledRelicHook(bossPos, bossName) {
+    this.fateEngine?.queueCore(this);
     // Eden Core Fragment: +15 bonus XP per boss kill (once per run flag skipped — always active)
     if (this._relicOn('eden_core_fragment') && !this._firstBossKilledRun) {
       this._firstBossKilledRun = true;

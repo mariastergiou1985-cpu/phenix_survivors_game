@@ -1,4 +1,4 @@
-import { Game } from './game/Game.js?v=20260908350000';
+import { Game } from './game/Game.js?v=20261224020000';
 import { AudioManager } from './audio/AudioManager.js?v=20260904100000';
 import { PlatformAchievements } from './platform/PlatformAchievements.js?v=20260712370000';
 // Steam build: replay any web-earned achievements to Steam on boot (no-op in browsers)
@@ -76,6 +76,10 @@ window.addEventListener('keydown', e => {
   // Game.update() returns before the player is touched while paused / upgradeUI / mutationUI /
   // gameOver / victory, so the world is already frozen and nothing can leak through.
   keys.add(key);
+  if (game.fateEngine?.overlayOpen) {
+    if (!e.repeat && key === 'enter') { keys.delete(key); game.fateEngine.confirm(game); }
+    return;
+  }
   // (Audio init handled by _initAudioOnGesture on document — covers overlay clicks too)
 
   // Forced mutation card selection (1/2/3 only — NO skip, NO reroll; ESC cannot close it)
@@ -333,6 +337,10 @@ canvas.addEventListener('mousedown', e => {
   mousePos = _canvasPoint(e);
   game.setMousePos(mousePos);
   mouseDown = true;
+
+  if (game.fateEngine?.overlayOpen) {
+    game.fateEngine.handleClick(mousePos, game); mouseDown = false; return;
+  }
 
   // Each block is else-if so only ONE handler fires per click,
   // even if a handler changes game.gameState mid-event.
@@ -608,8 +616,8 @@ let _lastCursor = '';
 function applyContextualCursor() {
   const inCombat = game.gameState === 'playing'
     && !game.paused && !game.gameOver && !game.victory && !game.upgradeUI && !game.mutationUI
-    && !game._postArenaChoice;
-  const want = inCombat ? 'crosshair' : (game.upgradeUI || game.mutationUI ? 'pointer' : 'default');
+    && !game._postArenaChoice && !game.fateEngine?.overlayOpen;
+  const want = inCombat ? 'crosshair' : (game.upgradeUI || game.mutationUI || game.fateEngine?.overlayOpen ? 'pointer' : 'default');
   if (want !== _lastCursor) {
     // P1-4: Chrome does NOT re-evaluate the cursor for a STATIONARY pointer. During combat the
     // mouse sits still for minutes (movement is WASD, fire is automatic), so when a card panel
@@ -702,7 +710,7 @@ function applyGamepad() {
   // the player's controller in the middle of a boss fight.
   const inGameplay = game.gameState === 'playing' && !game.paused && !game.gameOver &&
                      !game.victory && !game.upgradeUI && !game.mutationUI &&
-                     !game._postArenaChoice && !game._clsVisible && !game._stageCompleteBanner;
+                     !game._postArenaChoice && !game._clsVisible && !game._stageCompleteBanner && !game.fateEngine?.overlayOpen;
   const cardUI = game.upgradeUI || game.mutationUI;
 
   if (inGameplay) {
@@ -933,7 +941,7 @@ function loop(timestamp) {
     applyContextualCursor();
 
     // Apply screen shake offset
-    const allowShake = game.gameState === 'playing' && !game.paused && !game.upgradeUI && !game.mutationUI;
+    const allowShake = game.gameState === 'playing' && !game.paused && !game.upgradeUI && !game.mutationUI && !game.fateEngine?.overlayOpen;
     const [ox, oy] = allowShake ? game.screenShake.getOffset() : [0, 0];
     ctx.save();
     try { ctx.translate(ox, oy); game.draw(ctx); }
@@ -1335,7 +1343,7 @@ requestAnimationFrame(loop);
       try {
         if (ctx.reset) ctx.reset();
         else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0; }
-        const allowShake = game.gameState === 'playing' && !game.paused && !game.upgradeUI && !game.mutationUI;
+        const allowShake = game.gameState === 'playing' && !game.paused && !game.upgradeUI && !game.mutationUI && !game.fateEngine?.overlayOpen;
         const off = allowShake && game.screenShake?.getOffset ? game.screenShake.getOffset() : [0, 0];
         ctx.save();
         try { ctx.translate(off[0], off[1]); game.draw(ctx); } finally { ctx.restore(); }

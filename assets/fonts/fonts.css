@@ -1,0 +1,76 @@
+/* PHENIX: NULL EDEN — locally bundled typography (offline-safe).
+   Replaces the former runtime request to fonts.googleapis.com, which could not resolve
+   in the packaged Electron build or for any player without an internet connection.
+
+   Press Start 2P   © 2012 The Press Start 2P Project Authors        — SIL OFL 1.1 — LICENSE-press-start-2p.txt
+   Orbitron         © 2018 The Orbitron Project Authors              — SIL OFL 1.1 — LICENSE-orbitron.txt
+   Share Tech Mono  © 2012 Carrois Type Design, Ralph du Carrois     — SIL OFL 1.1 — LICENSE-share-tech-mono.txt
+
+   The faces below are exactly those the previous Google Fonts request asked for —
+   Press Start 2P 400 · Orbitron 500/600/700/800/900 · Share Tech Mono 400 —
+   so typography and weight resolution are unchanged. Greek text has no coverage in
+   these families and falls back exactly as it did before. */
+/* press-start-2p-latin-ext-400-normal */
+@font-face {
+  font-family: 'Press Start 2P';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(press-start-2p-latin-ext-400-normal.woff2) format('woff2');
+}
+/* press-start-2p-latin-400-normal */
+@font-face {
+  font-family: 'Press Start 2P';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(press-start-2p-latin-400-normal.woff2) format('woff2');
+}
+/* orbitron-latin-500-normal */
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url(orbitron-latin-500-normal.woff2) format('woff2');
+}
+/* orbitron-latin-600-normal */
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url(orbitron-latin-600-normal.woff2) format('woff2');
+}
+/* orbitron-latin-700-normal */
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url(orbitron-latin-700-normal.woff2) format('woff2');
+}
+/* orbitron-latin-800-normal */
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 800;
+  src: url(orbitron-latin-800-normal.woff2) format('woff2');
+}
+/* orbitron-latin-900-normal */
+@font-face {
+  font-family: 'Orbitron';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 900;
+  src: url(orbitron-latin-900-normal.woff2) format('woff2');
+}
+/* share-tech-mono-latin-400-normal */
+@font-face {
+  font-family: 'Share Tech Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(share-tech-mono-latin-400-normal.woff2) format('woff2');
+}

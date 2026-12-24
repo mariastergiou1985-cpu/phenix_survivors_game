@@ -46,6 +46,12 @@ const DENY_NAME = new Set(['desktop.ini', 'Thumbs.db', '.DS_Store']);
 // file — an art asset is not something this script gets to decide is dead.
 const DENY_DIR = ['assets/press'].map((d) => path.normalize(d));
 
+// Font licences must ship WITH the fonts: SIL OFL 1.1 requires the copyright notice and the
+// licence to travel with the Font Software wherever it is redistributed. They are .txt, which
+// DENY_EXT drops, so assets/fonts is exempted from that one filter. The git allow-list still
+// applies, so an untracked file here is still left out.
+const FONT_DIR = path.normalize('assets/fonts');
+
 // ── git allow-list ───────────────────────────────────────────────────────────
 let tracked = null;
 try {
@@ -85,7 +91,8 @@ const allow = (abs, stat) => {
   if (stat.isDirectory()) return true;                       // directories are walked, not shipped
   const base = path.basename(abs);
   if (DENY_NAME.has(base))                       { skipped.push([rel, stat.size, 'name']); return false; }
-  if (DENY_EXT.has(path.extname(abs).toLowerCase())) { skipped.push([rel, stat.size, 'ext']); return false; }
+  const inFontDir = relN === FONT_DIR || relN.startsWith(FONT_DIR + path.sep);
+  if (!inFontDir && DENY_EXT.has(path.extname(abs).toLowerCase())) { skipped.push([rel, stat.size, 'ext']); return false; }
   if (tracked && !tracked.has(path.normalize(rel)))  { skipped.push([rel, stat.size, 'untracked']); return false; }
   copied++; bytes += stat.size;
   return true;

@@ -3,6 +3,7 @@ import {
   BLUE, MAGENTA, PURPLE, ORANGE, GREEN, RED, YELLOW, WHITE, CYAN, MATRIX_RADIUS,
 } from '../constants.js';
 import { clamp, distance, safeNormalize, randomRange, randomChoice, drawBar } from '../utils.js';
+import { updateEnemyMutation, mutationIncomingDamageMult, drawEnemyMutation } from '../game/EnemyEvolutionSystem.js?v=20261224010000';
 import { DataCore } from './DataCore.js?v=20260705040000';
 import { initSignature, updateSignature, drawSignature, signatureKnockbackMult,
          signatureDamageMult, signatureIntangible, signatureActive } from '../game/EnemySignatures.js?v=20260829110000';
@@ -760,6 +761,9 @@ export class Enemy {
     // is unchanged). Single chokepoint for player damage to NORMAL enemies; bosses use a separate
     // hp path and stay unbuffed (respects boss caps). Display reflects the actual damage dealt.
     let dmg        = damage * (game._endlessDamageMult ? game._endlessDamageMult() : 1);
+    if (!this.isBoss?.() && !this.isMegaBoss && this.rank !== 'boss' && this.rank !== 'mega') {
+      dmg *= (game.player?._fateDamageMult || 1) * mutationIncomingDamageMult(this);
+    }
     // BOSS ARMOR (Maria: bosses die in one hit late-game): boss-rank enemies gain
     // armor that scales with the PLAYER's level, so they stay a real fight as the
     // build snowballs. Boss: -4%/level, Mega: -6%/level, both capped at 78% reduction.
@@ -1012,10 +1016,12 @@ export class Enemy {
     // LATER slow from an unrelated system (which sets only slowTimer and relies on the 0.55 default)
     // became a near-freeze instead. Restore the default when the window closes.
     if (this.slowTimer > 0) { this.slowTimer -= dt; if (this.slowTimer <= 0) this.slowFactor = 0.55; }
+    updateEnemyMutation(this, dt, game);
     const _vesselSpeedMult = ((game && game._vesselEnemySpeedMult) || 1) * ((game && game._blackoutSpeedMult) || 1) * ((game && game._stageSpeedMult) || 1);   // vessel × GRID BLACKOUT × STAGE biome rule
     this.baseSpeed = (this.slowTimer > 0 && !this.isBoss() && !this.isMegaBoss)
       ? this._baseSpeedFull * (this.slowFactor || 0.55) * _vesselSpeedMult
       : this._baseSpeedFull * _vesselSpeedMult;
+    this.baseSpeed *= this._evolutionSpeedMult || 1;
     if (this.stunned > 0)  { this.stunned -= dt; return; }
 
     // Boss / mini-boss corruption blood-trail — drop a damaging pool periodically while alive
@@ -1257,6 +1263,7 @@ export class Enemy {
 
   draw(ctx) {
     const drawColor = this.hitFlash > 0 ? WHITE : this.color;
+    drawEnemyMutation(ctx, this);
 
     // ── Rank presence layer (cinematic pass — cosmetic only, all enemies) ──────
     // Spawn-in glitch materialization for everyone, then a rank-scaled ground aura:
