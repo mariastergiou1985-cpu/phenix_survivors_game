@@ -117,6 +117,58 @@ const prune = (dir) => {
 };
 prune(DST);
 
+// ── QA bridge excision ───────────────────────────────────────────────────────
+// The runtime QA bridge (window.__phenixQA) is a development tool. It stays in the source so
+// browser and local development keep it, but it must not ship: a release build should not carry
+// a driver that can step the simulation, isolate the save or force game state. The source file
+// is never modified — only the copy already inside game/ is rewritten.
+//
+// Fail-closed on purpose. If the markers have drifted, this ABORTS the build rather than
+// shipping the bridge silently or cutting the wrong region out of main.js.
+{
+  const QA_FILE = path.join(DST, 'js', 'main.js');
+  const BEGIN = '/* PHENIX-QA-BRIDGE-BEGIN';
+  const END = '/* PHENIX-QA-BRIDGE-END */';
+  if (!fs.existsSync(QA_FILE)) {
+    console.error('\nQA EXCISION FAILED: packaged js/main.js not found');
+    process.exit(1);
+  }
+  const before = fs.readFileSync(QA_FILE, 'utf8');
+  const nb = before.split(BEGIN).length - 1, ne = before.split(END).length - 1;
+  if (nb !== 1 || ne !== 1) {
+    console.error(`\nQA EXCISION FAILED: expected exactly one of each marker, found BEGIN=${nb} END=${ne}`);
+    console.error('Refusing to package. Fix the markers in js/main.js.');
+    process.exit(1);
+  }
+  const i = before.indexOf(BEGIN), j = before.indexOf(END);
+  if (j <= i) {
+    console.error('\nQA EXCISION FAILED: END marker precedes BEGIN marker');
+    process.exit(1);
+  }
+  const after = before.slice(0, i)
+    + '/* QA bridge removed from this release build by electron/prepare-game.js. */\n'
+    + before.slice(j + END.length);
+  // The bridge DEFINITION must be gone. A bare mention of the identifier is not a failure:
+  // the frame loop keeps an optional-chained `window.__phenixQA?._recordFrame?.()` call, which
+  // is a no-op once the bridge is absent. What must not survive is anything that could define
+  // or populate it, so those are checked by name and every leftover mention must be guarded.
+  for (const needle of ['window.__phenixQA = ', 'installQaBridge', 'installBatch2Proof']) {
+    if (after.includes(needle)) {
+      console.error(`\nQA EXCISION FAILED: "${needle}" still present after the cut`);
+      process.exit(1);
+    }
+  }
+  const leftovers = after.split('__phenixQA').length - 1;
+  const guarded = after.split('__phenixQA?.').length - 1;
+  if (leftovers !== guarded) {
+    console.error(`\nQA EXCISION FAILED: ${leftovers - guarded} unguarded __phenixQA reference(s) remain`);
+    process.exit(1);
+  }
+  fs.writeFileSync(QA_FILE, after);
+  const savedKB = ((before.length - after.length) / 1024).toFixed(1);
+  console.log(`QA bridge excised from packaged js/main.js (-${savedKB} KB, no __phenixQA in the build)`);
+}
+
 const MB = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 console.log(`\npackaged ${copied} files, ${MB(bytes)}`);
 if (skipped.length) {

@@ -8,6 +8,8 @@ import {
 import { clamp, distance, safeNormalize, randomChoice, randomRange, wrapText } from '../utils.js';
 import { EdenFateEngine } from './EdenFateEngine.js?v=20261224010000';
 import { assignEnemyMutation, mutationContact, drawThreatBadge } from './EnemyEvolutionSystem.js?v=20261224010000';
+import { EdenHeadquarters } from './EdenHeadquarters.js?v=20261225020000';   // EDEN PROTOCOLS C1 — meta hub + practice duel
+import { EdenRunDuel } from './EdenRunDuel.js?v=20261225020000';             // EDEN PROTOCOLS C2 — optional in-run duel
 
 import { FloatingText }   from '../entities/FloatingText.js?v=20260703990000';
 import { DataCore, rollCoreType } from '../entities/DataCore.js?v=20260705040000';
@@ -34,7 +36,7 @@ import './BuildEnginePassives.js?v=20260908350000'; // P2.6 Build passives §26-
 import { MutationUI }      from './MutationUI.js?v=20260904180000';
 import { sampleMutations, sampleCorruptedMutation } from './Mutations.js?v=20260904180000';
 import { drawHUD, drawEndScreen } from './HUD.js?v=20260908050000';
-import { MetaProgress, META_UPGRADES, SYNERGY_UPGRADES, upgradeCost, ENDLESS_ACHIEVEMENTS, CHARACTER_OUTFITS, PF_CHARACTER_COSTS, PF_TOTAL_OBTAINABLE, PROTOCOL_CARDS, RELIC_DEFS, RETIRED_SECRET_SKINS, RELIC_FRAGMENT_COST, RELIC_GRID_COST, COLLECTIBLE_FRAGMENT_COST, COLLECTIBLE_GRID_COST, ECHO_FRAGMENT_COST, ECHO_GRID_COST, SKILL_TREE, AMULET_DEFS, GRID_TO_PF_RATE, characterStageRequirement } from './MetaProgress.js?v=20260908350000';
+import { MetaProgress, META_UPGRADES, SYNERGY_UPGRADES, upgradeCost, ENDLESS_ACHIEVEMENTS, CHARACTER_OUTFITS, PF_CHARACTER_COSTS, PF_TOTAL_OBTAINABLE, PROTOCOL_CARDS, RELIC_DEFS, RETIRED_SECRET_SKINS, RELIC_FRAGMENT_COST, RELIC_GRID_COST, COLLECTIBLE_FRAGMENT_COST, COLLECTIBLE_GRID_COST, ECHO_FRAGMENT_COST, ECHO_GRID_COST, SKILL_TREE, AMULET_DEFS, GRID_TO_PF_RATE, characterStageRequirement } from './MetaProgress.js?v=20261225020000';
 import { ElementFx, CHARACTER_ELEMENT, ELEMENTS, ELEMENT_ICON, FUSION_FX, CHARACTER_FUSION, FUSION_PAIRS, fusionKey } from '../Elements.js?v=20260712520000';
 // Japan Phasewalker (Endless unlockable) ability/VFX modules — kept as separate, self-contained
 // files in js/effects/ and used ONLY when selectedCharacter === 'japan_phasewalker'.
@@ -2035,6 +2037,7 @@ export class Game {
     // μένει ανέγγιχτος για εύκολη επαναφορά· τα old-gen evolutions αποσύρονται στο
     // πλήρες migration ούτως ή άλλως.
     items.push('CHARACTER SELECT', 'UPGRADES', 'COLLECTIBLES', 'RELICS', 'HANGAR');
+    items.push('EDEN HEADQUARTERS');   // EDEN PROTOCOLS C1 — one new entry; every existing entry is unchanged
     // P2 FULL MIGRATION: NULL ARSENAL is permanent — the opt-out flag is retired.
     items.push('NULL ARSENAL');
     items.push('SETTINGS', 'EXIT');
@@ -2084,6 +2087,13 @@ export class Game {
     this.player       = new Player(_char, _outfitPath);
     this.fateEngine = this.fateEngine || new EdenFateEngine();
     this.fateEngine.reset(this.player);
+    // EDEN PROTOCOLS C2 — one controller per run. Nothing survives a run boundary: the offer,
+    // the staged Intel and the settled flag are all rebuilt here.
+    this._edenRunDuel = this._edenRunDuel || new EdenRunDuel();
+    this._edenRunDuel.resetForRun((this._edenRunToken = ((this._edenRunToken || 0) + 1) >>> 0));
+    // Cleared with the controller: this drives the end-of-run readout, and a value left over
+    // from the previous run would show last run's Eden Intel on this run's results screen.
+    this.runEdenIntelEarned = 0;
     this._initializeRunStats();           // consolidated stat stacking (grid + vessel + pets + echoes)
     // ── NexusManager: manages all Nexus stations, per-biome health, rewards ──
     if (!this.nexusManager) {
@@ -3261,6 +3271,24 @@ export class Game {
   }
 
   goToMainMenu() {
+    // ── EDEN PROTOCOLS C1: HQ-origin return ─────────────────────────────────
+    // Narrow by construction. It fires only when Eden Headquarters itself launched the
+    // facility (_edenHQReturn set there, cleared on entry and on leaving HQ) AND the current
+    // state is that facility's own screen. Ordinary direct menu navigation, an active run and
+    // every unrelated screen fall straight through to the original body below, which keeps all
+    // of its run-finalisation behaviour. The context is consumed before routing, so it cannot
+    // fire twice or leak into a later navigation.
+    const _hqRet = this._edenHQReturn;
+    if (_hqRet && this.gameState !== 'playing' && (_hqRet.state === null || this.gameState === _hqRet.state)) {
+      this._edenHQReturn = null;
+      this._hideMenuOverlay?.();
+      this._hideRelicsOverlay?.();
+      this.gameState = 'headquarters';
+      this._edenHQ = this._edenHQ || new EdenHeadquarters(this);
+      this._edenHQ.enter();
+      return;
+    }
+    this._edenHQReturn = null;             // any other route to the menu drops the context
     this._hideResultsOverlay?.();
     // Save Endless records before fading (must happen synchronously)
     if (this.endless && !this.rewardsGranted && this.timeAlive > 5) {
@@ -3973,6 +4001,19 @@ export class Game {
   goToAchievementsScreen() { this._hideMenuOverlay(); this.gameState = 'achievements'; this._showAchievementsOverlay(); }
 
   goToRelicsScreen() { this._hideMenuOverlay(); this.gameState = 'relics'; this._showRelicsOverlay(); }
+
+  // ── EDEN PROTOCOLS C1 ──────────────────────────────────────────────────────
+  // Same shape as the other menu screens: hide the overlay, set the state, no side effects.
+  // The hub owns its own art loading and fails closed, so a missing layer disables Eden
+  // Protocols and leaves the rest of the game exactly as it was.
+  goToHeadquarters() {
+    this._hideMenuOverlay();
+    this._edenHQReturn = null;             // a fresh visit never inherits a stale return context
+    this._edenHQ = this._edenHQ || new EdenHeadquarters(this);
+    this.gameState = 'headquarters';
+    this._edenHQ.enter();                  // async art load; draw() shows a notice until ready
+  }
+
 
   goToAudioSettings() {
     this._hideMenuOverlay();
@@ -5475,7 +5516,22 @@ export class Game {
     // runCreditsEarned 449 before this line, 573 after, while the real meta.credits delta was 1826.
     const _endCredits = timeCredits + killCredits + coreCredits + survivalBonus + victoryCredits;
     this.runCreditsEarned = (this.runCreditsEarned || 0) + _endCredits;
-    this.meta.addCredits(_endCredits);
+    // ── EDEN PROTOCOLS C2 — Intel settlement ────────────────────────────────
+    // Staged into the meta object BEFORE addCredits so the save addCredits already performs
+    // writes credits and Intel together, in ONE localStorage write. No second save call.
+    // Conditions, all required: a terminal run (death or victory, never a manual quit), Intel
+    // actually staged by a settled duel in THIS run, and not already banked. _grantRewards is
+    // itself guarded by rewardsGranted, so this cannot run twice even if it is called again.
+    const _erd = this._edenRunDuel;
+    if (_erd && (this.gameOver || this.victory) && _erd.settled && !_erd.bankedThisRun && _erd.pendingIntel > 0) {
+      _erd.bankedThisRun = true;
+      const _banked = _erd.pendingIntel;
+      _erd.pendingIntel = 0;
+      try { this.meta.addEdenIntel(_banked); } catch (e) { console.warn('[EdenProtocols] Intel settlement failed', e); }
+      this.runEdenIntelEarned = _banked;   // for the end-of-run readout
+    }
+
+    this.meta.addCredits(_endCredits);   // the single save that persists credits AND Intel
 
     const finalScore = Math.floor(this.score);
     if (finalScore > this.bestScore) {
@@ -12392,6 +12448,10 @@ export class Game {
       this._updateStartMenu(dt, input);
       return;
     }
+    if (this.gameState === 'headquarters') {   // EDEN PROTOCOLS C1 — UI only; no run simulation exists here
+      this._edenHQ?.update(dt);
+      return;
+    }
     if (this.gameState === 'character_select') {
       this._updateCharacterSelect(input);
       return;
@@ -12482,6 +12542,10 @@ export class Game {
     // If an upgrade OR forced-mutation card is active, freeze everything but allow UI interaction
     if (this.upgradeUI || this.mutationUI) return;
     if (this.fateEngine?.overlayOpen) { this.fateEngine.updateOverlay(dt, this); return; }
+    // EDEN PROTOCOLS C2 — the duel modal freezes the world completely. This sits above
+    // timeAlive, score, the stage machine, spawning, physics, damage and buffs, so no clock
+    // advances and no delta accumulates while it is open. Fate is gated first, on purpose.
+    if (this._edenRunDuel?.overlayOpen) { this._edenRunDuel.updateOverlay(dt, this); return; }
 
     // Check for pending level-up. Card PACING: cards no longer appear on EVERY level. Early levels
     // (≤6) still offer one per level for a quick build start; from level 7 on, offers space out to
@@ -12521,6 +12585,7 @@ export class Game {
     }
 
     if (this.fateEngine?.tryOpen(this)) return;
+    if (this._edenRunDuel?.tryOpen(this)) return;   // EDEN PROTOCOLS C2 — Fate always goes first
     this.fateEngine?.tickBuff(dt, this);
     this.timeAlive += dt;
     this.score += dt;
@@ -13575,6 +13640,7 @@ export class Game {
   _grantVaultReward(pos) {
     // Earn a run-only Fate Core without changing the existing vault reward.
     this.fateEngine?.queueCore(this);
+    this._edenRunDuel?.queue(this);   // EDEN PROTOCOLS C2 — signal only; the safe-window guard decides
     // OVERCHARGE CACHE — +1 level to the LOWEST-level (non-consumed, <5) weapon.
     let bestId = null, bestLvl = Infinity;
     for (const [wid, lvl] of this._weaponLevels) {
@@ -14207,6 +14273,7 @@ export class Game {
     else if (item === 'HANGAR')         this.goToHangar();
     else if (item === 'EVOLUTION MATRIX') this.goToEvolutionMatrix();
     else if (item === 'NULL ARSENAL')   this.goToNullArsenal();   // P2.8 — permanent menu entry
+    else if (item === 'EDEN HEADQUARTERS') this.goToHeadquarters();   // EDEN PROTOCOLS C1
     else if (item === 'SETTINGS')       this.goToSettings();
     else if (item === 'EXIT') { try { window.close(); } catch (e) {} this.goToExitScreen(); }   // browser-safe: close if allowed, else friendly exit screen
   }
@@ -20893,7 +20960,7 @@ export class Game {
   // capped, never slowed). Fragments are broken glyphs — scattered, rotated, low-alpha — so
   // the rain reads as encrypted data and NEVER assembles into a readable sentence.
   _tickChordRain(w, dt) {
-    const FRAG_SET = ['ED', 'DIE', 'IS', 'TH', 'E', 'BE', 'ST', '♪', '♫'];
+    const FRAG_SET = ['::', '<>', '//', '+', '*', '|', '^', '=', '~'];
     const COLORS = ['#ff2d2d', '#b44dff', '#4dff88', '#4da6ff'];   // concept-art chord palette
     const DMG = w.def.baseDamage || 26, R = (w.def.aoeRadius || 60) + 10, SLOW = 0.4;
 
@@ -22165,7 +22232,7 @@ export class Game {
     const cam = { x: 0, y: 0 };
     const sprite = (w.def && w.def.spriteCardOnly) ? null : this._tacticalSpriteCache.get(w.id);
     if (sprite && sprite.complete && sprite.naturalWidth > 0) {
-      // SLOGAN CURTAIN — the Eddie slogan art DROPS from the top like a full-map curtain,
+      // RESONANCE CURTAIN — the curtain art DROPS from the top like a full-map curtain,
       // covering the whole view, then LINGERS ~1.5s and fades. One-shot at deploy (not a
       // permanent banner). Damage is applied continuously in _tickChordRain.
       const life    = w.def.duration || 14;
@@ -25962,6 +26029,11 @@ export class Game {
       this._drawFade(ctx);
       return;
     }
+    if (this.gameState === 'headquarters') {   // EDEN PROTOCOLS C1
+      if (this._edenHQ) this._edenHQ.draw(ctx);
+      this._drawFade(ctx);
+      return;
+    }
     if (this.gameState === 'relics') {
       this._drawRelicsScreen(ctx);
       this._drawFade(ctx);
@@ -26879,6 +26951,7 @@ export class Game {
 
     // Screen transition fade overlay — always on top of everything
     this.fateEngine?.drawOverlay(ctx, WIDTH, HEIGHT);
+    this._edenRunDuel?.draw(ctx, this);   // EDEN PROTOCOLS C2
     this._drawFade(ctx);
   }
 
@@ -27258,6 +27331,7 @@ export class Game {
       'START GAME': 'i-play', 'CHARACTER SELECT': 'i-user', 'UPGRADES': 'i-zapplus',
       'COLLECTIBLES': 'i-star', 'RELICS': 'i-diamond', 'HANGAR': 'i-node',
       'NULL ARSENAL': 'i-sword', 'SETTINGS': 'i-gear', 'EXIT': 'i-x',
+      'EDEN HEADQUARTERS': 'i-node',
     };
     const primary = label === 'START GAME' ? ' mbtn-primary' : '';
     return `<button class="mbtn${primary}${active ? ' active' : ''}" data-cgm-item="${label}">` +
@@ -30316,6 +30390,9 @@ export class Game {
             <span class="sub">total ${Number(this.meta?.credits ?? 0).toLocaleString()}</span></div>
           <div class="rs-stat"><span class="k">FRAGMENTS</span><span class="v">${Number(this.meta?.protocolFragments ?? 0).toLocaleString()}</span>
             <span class="sub">protocol</span></div>
+          ${Number(this.runEdenIntelEarned) > 0 ? `
+          <div class="rs-stat reward"><span class="k">EDEN INTEL</span><span class="v">+${Number(this.runEdenIntelEarned).toLocaleString()}</span>
+            <span class="sub">total ${Number(this.meta?.getEdenIntel?.() ?? 0).toLocaleString()}</span></div>` : ''}
         </div>
         ${rankHTML}
         <div class="rs-dmg">
@@ -36498,6 +36575,7 @@ _drawLoreArchive(ctx) {
   // ── Relic helper: Eden Core Fragment — boss kill bonus XP + EventBus emit ──
   _onBossKilledRelicHook(bossPos, bossName) {
     this.fateEngine?.queueCore(this);
+    this._edenRunDuel?.queue(this);   // EDEN PROTOCOLS C2 — signal only
     // Eden Core Fragment: +15 bonus XP per boss kill (once per run flag skipped — always active)
     if (this._relicOn('eden_core_fragment') && !this._firstBossKilledRun) {
       this._firstBossKilledRun = true;

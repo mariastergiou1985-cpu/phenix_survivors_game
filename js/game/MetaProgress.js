@@ -436,6 +436,9 @@ export class MetaProgress {
     // Equipped outfit per character: { [characterId]: 'default' | 'secret' }. Stored SEPARATELY
     // from `unlocks` (which gates availability). Cosmetic selection only.
     this.selectedOutfits = {};
+    // EDEN PROTOCOLS C2 — a separate, explicitly named resource. Never Grid Cores, never
+    // Protocol Fragments. Default 0, additive, and absent from a legacy save means 0.
+    this.edenIntel = 0;
     // Endless Mode access flag. Set true the first time the player enters Endless (Continue —
     // Endless after an Act 1 victory). Once set, the Main Menu shows a direct ENDLESS MODE entry
     // so the player never has to replay Act 1. Persisted; fresh saves start false (locked).
@@ -517,6 +520,9 @@ export class MetaProgress {
       this.stagesCleared   = Math.max(0, Number(d.stagesCleared) || 0);   // highest Stage cleared (0 = none); Stage N unlocked when stagesCleared >= N-1
       // Protocol Fragments — corruption-safe defaults (Number||0 / object-or-{}).
       this.protocolFragments = Number(d.protocolFragments) || 0;
+      // EDEN PROTOCOLS C2. Rejects NaN, Infinity, negatives, non-numbers and anything past
+      // the safe-integer range; a missing key (every legacy save) simply reads 0.
+      this.edenIntel = MetaProgress._safeCount(d.edenIntel);
       this.pfEarnedFrom    = (d.pfEarnedFrom    && typeof d.pfEarnedFrom    === 'object') ? d.pfEarnedFrom    : {};
       this.protocolUnlocks = (d.protocolUnlocks && typeof d.protocolUnlocks === 'object') ? d.protocolUnlocks : {};
       this.protocolCards   = (d.protocolCards   && typeof d.protocolCards   === 'object') ? d.protocolCards   : {};
@@ -698,6 +704,7 @@ export class MetaProgress {
         endlessUnlocked: this.endlessUnlocked,
         stagesCleared:   this.stagesCleared,
         protocolFragments: this.protocolFragments,
+        edenIntel: MetaProgress._safeCount(this.edenIntel),   // EDEN PROTOCOLS C2
         pfEarnedFrom: this.pfEarnedFrom,
         protocolUnlocks: this.protocolUnlocks,
         protocolCards: this.protocolCards,
@@ -948,6 +955,28 @@ export class MetaProgress {
   getLevel(key) { return Number(this.levels[key]) || 0; }
 
   addCredits(n) { this.credits += n; this._save(); }
+
+  // ── EDEN PROTOCOLS C2 ──────────────────────────────────────────────────────
+  /** Non-negative safe integer, or 0. The single validator used by load, save and add. */
+  static _safeCount(v) {
+    // Type-strict on purpose. Number('') is 0, Number(true) is 1 and Number([3]) is 3, so a
+    // coercing check would quietly accept booleans, arrays and numeric strings out of a
+    // corrupted or hand-edited save. Only a real number is a count; everything else is 0.
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return 0;
+    return Math.min(Math.floor(v), Number.MAX_SAFE_INTEGER);
+  }
+  getEdenIntel() { return MetaProgress._safeCount(this.edenIntel); }
+  /**
+   * Adds Intel. Deliberately does NOT call _save(): C2 banks inside the existing end-of-run
+   * settlement so the write happens once, in the atomic meta save the game already performs.
+   */
+  addEdenIntel(n) {
+    const add = MetaProgress._safeCount(n);
+    if (!add) return this.getEdenIntel();
+    const cur = this.getEdenIntel();
+    this.edenIntel = Math.min(cur + add, Number.MAX_SAFE_INTEGER);   // saturate, never overflow
+    return this.edenIntel;
+  }
 
   /**
    * Is a meta-upgrade's `lockedUntil` gate open?

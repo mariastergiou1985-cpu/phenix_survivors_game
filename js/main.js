@@ -1,4 +1,4 @@
-import { Game } from './game/Game.js?v=20261224020000';
+import { Game } from './game/Game.js?v=20261225020000';
 import { AudioManager } from './audio/AudioManager.js?v=20260904100000';
 import { PlatformAchievements } from './platform/PlatformAchievements.js?v=20260712370000';
 // Steam build: replay any web-earned achievements to Steam on boot (no-op in browsers)
@@ -66,6 +66,29 @@ window.addEventListener('keydown', e => {
   if (window.__phenixArsenalModal) return;
   const key = e.key.toLowerCase();
   if (SCROLL_KEYS.has(key)) e.preventDefault();
+
+  // ── EDEN PROTOCOLS C2 ──────────────────────────────────────────────────────
+  // The in-run duel modal owns the keyboard outright. Returning before `keys.add` keeps the key
+  // out of the held-input Set, so nothing leaks back into the run when the modal closes.
+  if (game._edenRunDuel?.overlayOpen) {
+    // Auto-repeat is swallowed here. Holding Enter would otherwise fire resolve() once per
+    // repeat and march through rounds, and holding Escape would request a forfeit and cancel
+    // it again in the same press. The key still never reaches `keys`, so nothing leaks out.
+    if (e.repeat) { e.preventDefault(); return; }
+    if (game._edenRunDuel.handleKey(key, game)) { e.preventDefault(); return; }
+    return;
+  }
+
+  // ── EDEN PROTOCOLS C1 ──────────────────────────────────────────────────────
+  // Eden Headquarters and its practice duel own the keyboard while they are up. The controller
+  // arrives here too: padTap() dispatches synthetic key events, so D-pad/A/B are covered by the
+  // same path as every other menu screen. Returning before `keys.add` keeps the key out of the
+  // held-input Set, so nothing leaks back into the menu underneath.
+  if (game.gameState === 'headquarters' && game._edenHQ) {
+    if (e.repeat) { e.preventDefault(); return; }   // no auto-repeat into the hub or its duel
+    if (game._edenHQ.handleKey(key)) { e.preventDefault(); return; }
+    return;
+  }
 
   // RAW PHYSICAL STATE (2026-07-26, P1 held-movement resume). `keys` is the authoritative record
   // of what is ACTUALLY held down, and it is now updated unconditionally. It used to drop movement
@@ -340,6 +363,16 @@ canvas.addEventListener('mousedown', e => {
 
   if (game.fateEngine?.overlayOpen) {
     game.fateEngine.handleClick(mousePos, game); mouseDown = false; return;
+  }
+
+  // EDEN PROTOCOLS C2 — the in-run duel consumes the click itself.
+  if (game._edenRunDuel?.overlayOpen) {
+    game._edenRunDuel.handlePointer(mousePos.x, mousePos.y, game); mouseDown = false; return;
+  }
+
+  // EDEN PROTOCOLS C1 — the hub and its practice duel consume the click themselves.
+  if (game.gameState === 'headquarters' && game._edenHQ) {
+    game._edenHQ.handlePointer(mousePos.x, mousePos.y); mouseDown = false; return;
   }
 
   // Each block is else-if so only ONE handler fires per click,
@@ -677,6 +710,45 @@ function applyGamepad() {
     return;
   }
 
+  // ── EDEN PROTOCOLS C2 — direct controller path for the in-run duel ─────────
+  if (game._edenRunDuel?.overlayOpen) {
+    padClearHeld();
+    const dz2 = 0.38, rel2 = 0.28;
+    const _u2 = s.axes.ly < -(prevDir.up ? rel2 : dz2) || s.btn.up.held;
+    const _d2 = s.axes.ly > (prevDir.down ? rel2 : dz2) || s.btn.down.held;
+    const _l2 = s.axes.lx < -(prevDir.left ? rel2 : dz2) || s.btn.left.held;
+    const _r2 = s.axes.lx > (prevDir.right ? rel2 : dz2) || s.btn.right.held;
+    game._edenRunDuel.handlePad({
+      a: s.btn.a.pressed, b: s.btn.b.pressed, start: s.btn.start.pressed, rt: s.btn.rt.pressed,
+      up: padDirEdge('up', _u2), down: padDirEdge('down', _d2),
+      left: padDirEdge('left', _l2), right: padDirEdge('right', _r2),
+    }, game);
+    return;
+  }
+
+  // ── EDEN PROTOCOLS C1.1 — direct controller path ───────────────────────────
+  // Everywhere else the pad is translated into synthetic key events, which collapses A/Cross and
+  // Start onto the same Enter/Escape. Inside Eden Headquarters that is wrong: A must select a
+  // card and Start must resolve. So the hub reads the real buttons here and nothing is
+  // synthesised, which also keeps the pad out of `keys` and out of the menu underneath.
+  if (game.gameState === 'headquarters' && game._edenHQ) {
+    padClearHeld();
+    const dz = 0.38, rel = 0.28;
+    const _u = s.axes.ly < -(prevDir.up ? rel : dz) || s.btn.up.held;
+    const _d = s.axes.ly > (prevDir.down ? rel : dz) || s.btn.down.held;
+    const _l = s.axes.lx < -(prevDir.left ? rel : dz) || s.btn.left.held;
+    const _r = s.axes.lx > (prevDir.right ? rel : dz) || s.btn.right.held;
+    game._edenHQ.handlePad({
+      a:     s.btn.a.pressed,
+      b:     s.btn.b.pressed,
+      start: s.btn.start.pressed,
+      rt:    s.btn.rt.pressed,
+      up:    padDirEdge('up', _u),   down:  padDirEdge('down', _d),
+      left:  padDirEdge('left', _l), right: padDirEdge('right', _r),
+    });
+    return;
+  }
+
   const enter = 0.38, release = 0.28;
   const up = s.axes.ly < -(prevDir.up ? release : enter) || s.btn.up.held;
   const down = s.axes.ly > (prevDir.down ? release : enter) || s.btn.down.held;
@@ -971,6 +1043,14 @@ requestAnimationFrame(loop);
 //  · The driver calls the real Game.update with a fixed dt, is hard-bounded on iterations,
 //    yields between batches so the real loop keeps drawing, and returns an error instead of
 //    spinning forever when a predicate never becomes true.
+/* PHENIX-QA-BRIDGE-BEGIN
+   Do not move, rename or duplicate this marker, and do not repeat its text anywhere else in
+   this file. electron/prepare-game.js cuts everything between this marker and its closing twin
+   out of the PACKAGED copy of main.js, so a release build carries no QA bridge at all. The
+   source file is never modified, so browser and local development keep the bridge as before.
+   The packager aborts the build if either marker is missing or appears more than once, and if
+   the bridge definition survives the cut. The optional-chained `window.__phenixQA?.` call in
+   the frame loop stays on purpose: with the bridge gone it is a no-op. */
 (function installQaBridge() {
   const params = new URLSearchParams(location.search);
   let optIn = false;
@@ -1559,6 +1639,125 @@ requestAnimationFrame(loop);
       return Object.freeze({ cleared: true, beWeapons: be2 ? be2.weapons.size : 0, beFx: be2 ? (len(be2.shards) + len(be2.novas) + len(be2.fx)) : 0 });
     },
 
+    // ── EDEN PROTOCOLS C2 — test accessors ────────────────────────────────────
+    // Read-only state plus the three input routes, so the in-run duel can be driven and
+    // inspected by the automated suite. Lives behind the same ?qa=1 + sessionStorage opt-in
+    // gate as every other helper here and is deleted by disable() with the rest of the bridge.
+    edenDuelInfo() {
+      const d = game._edenRunDuel;
+      return Object.freeze({
+        present: !!d,
+        state: d?.state ?? null,
+        overlayOpen: !!d?.overlayOpen,
+        pending: !!d?.pending,
+        offered: !!d?.offered,
+        settled: !!d?.settled,
+        outcome: d?.outcome ?? null,
+        pendingIntel: d?.pendingIntel ?? 0,
+        bankedThisRun: !!d?.bankedThisRun,
+        appliedEffect: d?.appliedEffect ?? null,
+        choices: (d?.choiceAvailable || []).map((c) => c.id),
+        choiceIndex: d?.choiceIndex ?? 0,
+        duelState: d?.duel?.state ?? null,
+        duelRound: d?.duel?.round ?? null,
+        forfeitPending: !!d?.duel?.forfeitPending,
+        selection: d?.duel ? d.duel.selection.slice() : null,
+        handSize: d?.duel?.hand?.length ?? 0,
+        safeWindow: !!(d && d.constructor.safeWindow(game)),
+        // host-side evidence that the world is frozen while the modal is up
+        timeAlive: game.timeAlive, score: game.score, stage: game.stage ?? null,
+        enemies: (game.enemies || []).length,
+        hp: game.player?.hp ?? null, maxHp: game.player?.maxHp ?? null,
+        mana: game.player?.mana ?? null, maxMana: game.player?.maxMana ?? null,
+        px: game.player?.pos?.x ?? null, py: game.player?.pos?.y ?? null,
+        metaEdenIntel: game.meta?.getEdenIntel?.() ?? null,
+        runEdenIntelEarned: game.runEdenIntelEarned ?? null,
+        gameState: game.gameState, endless: !!game.endless, chaos: !!game._chaosMode,
+        fateOverlay: !!game.fateEngine?.overlayOpen,
+      });
+    },
+    /** A normal Act 1 run. startRun() above enters Endless, which C2 deliberately excludes. */
+    edenDuelStartAct1(characterId) {
+      isolateSave();
+      if (characterId) game.selectedCharacter = characterId;
+      game.gameState = 'playing';
+      game.reset();
+      return this.snapshot();
+    },
+    /** Per-guard trace of the safe window, so a refusal can be attributed to one condition. */
+    edenDuelGuards() {
+      const g = game, p2 = g.player;
+      return Object.freeze({
+        mode: !g.endless && !g._chaosMode && g.gameState === 'playing',
+        player: !!p2, paused: !!g.paused, gameOver: !!g.gameOver, victory: !!g.victory,
+        upgradeUI: !!g.upgradeUI, mutationUI: !!g.mutationUI,
+        fateOverlay: !!g.fateEngine?.overlayOpen, fatePending: !!g.fateEngine?.pending, fateActive: !!g.fateEngine?.active,
+        postArena: !!g._postArenaChoice, stageBanner: !!g._stageCompleteBanner, cls: !!g._clsVisible,
+        stageBoss: !!g._activeStageBoss, bossRush: !!g._bossRush, titan: !!g._activeTitan,
+        nullBreach: !!g._nullBreachActive, announcement: !!g.announcement, annQueue: (g._annQueue||[]).length,
+        tutorial: !!g._tutorial?.visible, pendingLevelup: p2?.pendingLevelupCount ?? null,
+        enemies: (g.enemies || []).length, px: p2?.pos?.x ?? null, py: p2?.pos?.y ?? null,
+      });
+    },
+    /**
+     * The proven winning line for the current deal, computed by the engine's OWN exported solver
+     * against the engine's own planned hands. Used by the suite to exercise the victory branch
+     * without hand-picking cards, and therefore without assuming anything about balance.
+     */
+    async edenDuelSolve() {
+      const d = game._edenRunDuel?.duel;
+      if (!d || !d._plannedHands) return null;
+      const m = await import('./game/CyberDeckDuel.js?v=20261225020000');
+      const line = m.solveSequence(
+        d._plannedHands, d.opponent.intents,
+        d.player.maxIntegrity, d.enemy.maxIntegrity,
+      );
+      return line ? JSON.parse(JSON.stringify(line)) : null;
+    },
+    /** Puts the player below max HP and mana so the recovery choices become valid. */
+    edenDuelHurt() {
+      isolateSave();
+      const pl = game.player;
+      pl.hp = Math.max(1, Math.floor(pl.maxHp * 0.4));
+      pl.mana = Math.max(0, Math.floor(pl.maxMana * 0.3));
+      return { hp: pl.hp, mana: pl.mana };
+    },
+    /**
+     * A plain simulation tick. advance() and step() above deliberately force player.hp to maxHp
+     * and gameOver to false on every iteration, which is right for long survivability proofs but
+     * destroys any test that depends on HP or on a run actually ending. This one touches nothing.
+     */
+    edenDuelTick(seconds) {
+      isolateSave();
+      const dt = 1 / 60, n = Math.max(1, Math.min(Math.ceil((seconds || dt) / dt), 60 * 600));
+      const input = { keys: new Set(), mousePos: { x: 0, y: 0 }, mouseDown: false };
+      for (let i = 0; i < n; i++) {
+        if (game.upgradeUI) { try { game.selectUpgrade(0); } catch (_) { game.upgradeUI = null; } }
+        if (game.mutationUI) { try { game.selectMutation(0); } catch (_) { game.mutationUI = null; } }
+        try { game.update(dt, input); } catch (_) {}
+      }
+      return { ticks: n, simSeconds: +(n * dt).toFixed(2) };
+    },
+    edenDuelArtReady() { const d = game._edenRunDuel; return { ready: !!d?.ready, failure: d?.failure ?? null }; },
+    edenDuelQueue() { isolateSave(); return !!game._edenRunDuel?.queue(game); },
+    /** Clears the field so the no-pressure half of the safe window can be reached on demand. */
+    edenDuelClearField() { isolateSave(); game.enemies.length = 0; return true; },
+    edenDuelKey(key) { isolateSave(); return !!game._edenRunDuel?.handleKey(String(key).toLowerCase(), game); },
+    edenDuelPad(e) { isolateSave(); return !!game._edenRunDuel?.handlePad(Object(e), game); },
+    edenDuelPointer(x, y) { isolateSave(); return !!game._edenRunDuel?.handlePointer(+x, +y, game); },
+    /** Forces a terminal run so the once-only Intel settlement can be observed. */
+    /**
+     * Forces a genuinely terminal run so the once-only Intel settlement can be observed.
+     * Death normally climbs the Phoenix revive ladder first, so those rungs are spent here.
+     */
+    edenDuelKillPlayer() {
+      isolateSave();
+      game.phoenixReviveCount = 99;
+      game._lastPhoenixUsed = true;
+      game.player.hp = 0;
+      return true;
+    },
+
     disable() { restoreSave(); try { sessionStorage.removeItem('phenix_qa_optin'); } catch (_) {} delete window.__phenixQA; return true; },
   };
   // ── Batch 2 proof runner — QA-only, lazy dynamic import. Both gates (?qa=1 AND the
@@ -1573,3 +1772,4 @@ requestAnimationFrame(loop);
 
   console.log('[QA] runtime bridge active - save isolated, no progression will persist');
 })();
+/* PHENIX-QA-BRIDGE-END */
